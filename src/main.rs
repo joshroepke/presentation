@@ -24,20 +24,19 @@ struct Cli {
     no_embed: bool,
 }
 
-fn output_path(input: &Path, out_dir: Option<&PathBuf>) -> Result<PathBuf> {
+fn output_path(input: &Path, out_dir: Option<&Path>) -> Result<PathBuf> {
     let html = input.with_extension("html");
     Ok(match out_dir {
         Some(dir) => dir.join(html.file_name().context("input has no file name")?),
         None => html,
     })
-
 }
 
 fn convert(input: &Path, out_dir: Option<&Path>, mode: ImageMode)-> Result<()> {
     let out_path = output_path(input, out_dir)?;
     // Catchese the simple case; differently spelled paths would need canonicalizing.
-    ensure!(output_path != input, "refusing to overwrite input {}", input.display());
-    
+    ensure!(out_path != input, "refusing to overwrite input {}", input.display());
+
     let md = fs::read_to_string(input)
         .with_context(|| format!("Failed to read file: {}", input.display()))?;
     let base = input.parent().unwrap_or(Path::new("."));
@@ -45,7 +44,7 @@ fn convert(input: &Path, out_dir: Option<&Path>, mode: ImageMode)-> Result<()> {
     let html = render::to_document(&md, &title, base, mode);
 
     fs::write(&out_path, html)
-        .with_context(|| format!("Failed to write file: {}", out_path.display())))?;
+        .with_context(|| format!("Failed to write file: {}", out_path.display()))?;
     println!("{} -> {}", input.display(), out_path.display());
     Ok(())
 }
