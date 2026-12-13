@@ -2,10 +2,10 @@ use anyhow::{Context, Result};
 use image::DynamicImage;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use ratatui::crossterm::event::{self, KeyCode};
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Constraint, Layout, Margin, Size};
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::DefaultTerminal;
-use ratatui_image::{picker::Picker, StatefulImage};
+use ratatui_image::{picker::Picker, Resize, StatefulImage};
 use std::{fs, path::Path};
 
 #[derive(Default)]
@@ -64,7 +64,21 @@ fn show(terminal: &mut DefaultTerminal, slides: Vec<Slide>) -> Result<()> {
                 top,
             );
             if let Some(image) = image {
-                frame.render_stateful_widget(StatefulImage::default(), bottom, image);
+                // The same bounding box on every slide
+                let area = bottom.inner(Margin::new(4, 1));
+
+                // How big the image will be once scaled into that box
+                let size = image.size_for(Resize::Scale(None), Size::new(area.width, area.height));
+                let centered = area.centered(
+                    Constraint::Length(size.width),
+                    Constraint::Length(size.height),
+                );
+
+                frame.render_stateful_widget(
+                    StatefulImage::default().resize(Resize::Scale(None)),
+                    centered,
+                    image,
+                );
             }
         })?;
 
