@@ -19,7 +19,7 @@ fn is_external(src: &str) -> bool {
 }
 
 /// Minimal %XX decoding so `my%20image.png` finds `my image.png`.
-fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

@@ -1,4 +1,5 @@
 mod images;
+mod present;
 mod render;
 
 use anyhow::{ensure, Context, Ok, Result};
@@ -22,6 +23,10 @@ struct Cli {
     /// Link images by path instead of embedding them as base64
     #[arg(long)]
     no_embed: bool,
+
+    /// Present the first input in the terminal
+    #[arg(short, long)]
+    present: bool,
 }
 
 fn output_path(input: &Path, out_dir: Option<&Path>) -> Result<PathBuf> {
@@ -55,6 +60,9 @@ fn convert(input: &Path, out_dir: Option<&Path>, mode: ImageMode) -> Result<()> 
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if cli.present {
+        return present::run(&cli.inputs[0]);
+    }
     let mode = if cli.no_embed {
         ImageMode::Link
     } else {
