@@ -1,29 +1,40 @@
 use anyhow::{Context, Result};
 use image::DynamicImage;
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use ratatui::crossterm::event::{self, KeyCode};
-use ratatui::layout::{Constraint, Layout, Margin, Size};
+use ratatui::layout::{Constraint, Flex, Layout, Margin, Size};
+use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::DefaultTerminal;
 use ratatui_image::{picker::Picker, Resize, StatefulImage};
 use std::{fs, path::Path};
+use tui_big_text::{BigText, PixelSize};
 
 #[derive(Default)]
 struct Slide {
+    title: String, // text from "#" headings
     text: String,
-    image: Option<DynamicImage>, // one image per slide for now
+    image: Option<DynamicImage>,
 }
 
 fn load(input: &Path) -> Result<Vec<Slide>> {
     let md = fs::read_to_string(input).with_context(|| format!("reading {}", input.display()))?;
     let base = input.parent().unwrap_or(Path::new("."));
     let mut slides = vec![Slide::default()];
-    let mut in_image = false;
+    let (mut in_image, mut in_title) = (false, false);
 
     for event in Parser::new(&md) {
         let slide = slides.last_mut().unwrap();
         match event {
             Event::Rule => slides.push(Slide::default()),
+            Event::Start(Tag::Heading {
+                level: HeadingLevel::H1,
+                ..
+            }) => in_title = true,
+            Event::End(TagEnd::Heading(HeadingLevel::H1)) => {
+                in_title = false;
+                slide.title.push(' ');
+            }
             Event::Start(Tag::Image { dest_url, .. }) => {
                 in_image = true;
                 let path = base.join(crate::images::percent_decode(&dest_url));
@@ -32,7 +43,13 @@ fn load(input: &Path) -> Result<Vec<Slide>> {
                 slide.image = Some(img);
             }
             Event::End(TagEnd::Image) => in_image = false,
-            Event::Text(t) | Event::Code(t) if !in_image => slide.text.push_str(&t),
+            Event::Text(t) | Event::Code(t) if !in_image => {
+                if in_title {
+                    slide.title.push_str(&t);
+                } else {
+                    slide.text.push_str(&t);
+                }
+            }
             Event::SoftBreak | Event::HardBreak => slide.text.push(' '),
             Event::End(TagEnd::Heading(_) | TagEnd::Paragraph | TagEnd::Item) => {
                 slide.text.push('\n')
@@ -43,37 +60,75 @@ fn load(input: &Path) -> Result<Vec<Slide>> {
     Ok(slides)
 }
 
+// BigText doesn't wrap, so split the title between words
+fn wrap(title: &str, max: usize) -> Vec<Line<'static>> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in title.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= max => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines.into_iter().map(Line::from).collect()
+}
+
 fn show(terminal: &mut DefaultTerminal, slides: Vec<Slide>) -> Result<()> {
     let picker = Picker::from_query_stdio()?;
     let mut pages: Vec<_> = slides
         .into_iter()
-        .map(|s| (s.text, s.image.map(|i| picker.new_resize_protocol(i))))
+        .map(|s| {
+            (
+                s.title,
+                s.text,
+                s.image.map(|i| picker.new_resize_protocol(i)),
+            )
+        })
         .collect();
     let mut current = 0;
 
     loop {
         terminal.draw(|frame| {
-            let (text, image) = &mut pages[current];
+            let (title, text, image) = &mut pages[current];
             let text = text.trim();
-            let height = text.lines().count() as u16 + 1;
-            let [top, bottom] = Layout::vertical([Constraint::Length(height), Constraint::Fill(1)])
-                .areas(frame.area());
+            // Each big letter is 4 columns wide and 4 rows tall
+            let title = wrap(title, (frame.area().width / 4) as usize);
+            let title_height = title.len() as u16 * 4;
+            let text_height = text.lines().count() as u16;
+            let rest = if image.is_some() {
+                Constraint::Fill(1)
+            } else {
+                Constraint::Length(0)
+            };
+            let [top, middle, bottom] = Layout::vertical([
+                Constraint::Length(title_height),
+                Constraint::Length(text_height),
+                rest,
+            ])
+            .flex(Flex::Center)
+            .spacing(1)
+            .areas(frame.area());
 
+            let big = BigText::builder()
+                .pixel_size(PixelSize::Quadrant)
+                .centered()
+                .lines(title)
+                .build();
+            frame.render_widget(big, top);
             frame.render_widget(
                 Paragraph::new(text).centered().wrap(Wrap { trim: true }),
-                top,
+                middle,
             );
-            if let Some(image) = image {
-                // The same bounding box on every slide
-                let area = bottom.inner(Margin::new(4, 1));
 
-                // How big the image will be once scaled into that box
+            if let Some(image) = image {
+                let area = bottom.inner(Margin::new(4, 1));
                 let size = image.size_for(Resize::Scale(None), Size::new(area.width, area.height));
                 let centered = area.centered(
                     Constraint::Length(size.width),
                     Constraint::Length(size.height),
                 );
-
                 frame.render_stateful_widget(
                     StatefulImage::default().resize(Resize::Scale(None)),
                     centered,
