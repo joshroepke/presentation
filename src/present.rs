@@ -14,7 +14,7 @@ use tui_big_text::{BigText, PixelSize};
 struct Slide {
     title: String, // text from "#" headings
     text: String,
-    image: Option<DynamicImage>,
+    images: Vec<DynamicImage>,
 }
 
 fn load(input: &Path) -> Result<Vec<Slide>> {
@@ -40,7 +40,7 @@ fn load(input: &Path) -> Result<Vec<Slide>> {
                 let path = base.join(crate::images::percent_decode(&dest_url));
                 let img =
                     image::open(&path).with_context(|| format!("loading {}", path.display()))?;
-                slide.image = Some(img);
+                slide.images.push(img);
             }
             Event::End(TagEnd::Image) => in_image = false,
             Event::Text(t) | Event::Code(t) if !in_image => {
@@ -80,27 +80,28 @@ fn show(terminal: &mut DefaultTerminal, slides: Vec<Slide>) -> Result<()> {
     let mut pages: Vec<_> = slides
         .into_iter()
         .map(|s| {
-            (
-                s.title,
-                s.text,
-                s.image.map(|i| picker.new_resize_protocol(i)),
-            )
+            let images = s
+                .images
+                .into_iter()
+                .map(|i| picker.new_resize_protocol(i))
+                .collect::<Vec<_>>();
+            (s.title, s.text, images)
         })
         .collect();
-    let mut current = 0;
+    let mut current: usize = 0;
 
     loop {
         terminal.draw(|frame| {
-            let (title, text, image) = &mut pages[current];
+            let (title, text, images) = &mut pages[current];
             let text = text.trim();
             // Each big letter is 4 columns wide and 4 rows tall
             let title = wrap(title, (frame.area().width / 4) as usize);
             let title_height = title.len() as u16 * 4;
             let text_height = text.lines().count() as u16;
-            let rest = if image.is_some() {
-                Constraint::Fill(1)
-            } else {
+            let rest = if images.is_empty() {
                 Constraint::Length(0)
+            } else {
+                Constraint::Fill(1)
             };
             let [top, middle, bottom] = Layout::vertical([
                 Constraint::Length(title_height),
@@ -122,18 +123,24 @@ fn show(terminal: &mut DefaultTerminal, slides: Vec<Slide>) -> Result<()> {
                 middle,
             );
 
-            if let Some(image) = image {
-                let area = bottom.inner(Margin::new(4, 1));
-                let size = image.size_for(Resize::Scale(None), Size::new(area.width, area.height));
-                let centered = area.centered(
-                    Constraint::Length(size.width),
-                    Constraint::Length(size.height),
-                );
-                frame.render_stateful_widget(
-                    StatefulImage::default().resize(Resize::Scale(None)),
-                    centered,
-                    image,
-                );
+            if !images.is_empty() {
+                let columns =
+                    Layout::horizontal(vec![Constraint::Fill(1); images.len()]).split(bottom);
+
+                for (image, column) in images.iter_mut().zip(columns.iter()) {
+                    let area = column.inner(Margin::new(2, 1));
+                    let size =
+                        image.size_for(Resize::Scale(None), Size::new(area.width, area.height));
+                    let centered = area.centered(
+                        Constraint::Length(size.width),
+                        Constraint::Length(size.height),
+                    );
+                    frame.render_stateful_widget(
+                        StatefulImage::default().resize(Resize::Scale(None)),
+                        centered,
+                        image,
+                    );
+                }
             }
         })?;
 
