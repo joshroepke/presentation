@@ -7,7 +7,10 @@ use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::DefaultTerminal;
 use ratatui_image::{picker::Picker, Resize, StatefulImage};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use tui_big_text::{BigText, PixelSize};
 
 #[derive(Default)]
@@ -15,6 +18,7 @@ struct Slide {
     title: String, // text from "#" headings
     text: String,
     images: Vec<DynamicImage>,
+    video: Option<PathBuf>,
 }
 
 fn load(input: &Path) -> Result<Vec<Slide>> {
@@ -38,9 +42,18 @@ fn load(input: &Path) -> Result<Vec<Slide>> {
             Event::Start(Tag::Image { dest_url, .. }) => {
                 in_image = true;
                 let path = base.join(crate::images::percent_decode(&dest_url));
-                let img =
-                    image::open(&path).with_context(|| format!("loading {}", path.display()))?;
-                slide.images.push(img);
+                let is_video = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| matches!(e.to_lowercase().as_str(), "mp4"));
+                if is_video {
+                    anyhow::ensure!(path.exists(), "video not found: {}", path.display());
+                    slide.video = Some(path);
+                } else {
+                    let img = image::open(&path)
+                        .with_context(|| format!("loading {}", path.display()))?;
+                    slide.images.push(img);
+                }
             }
             Event::End(TagEnd::Image) => in_image = false,
             Event::Text(t) | Event::Code(t) if !in_image => {
@@ -85,15 +98,19 @@ fn show(terminal: &mut DefaultTerminal, slides: Vec<Slide>) -> Result<()> {
                 .into_iter()
                 .map(|i| picker.new_resize_protocol(i))
                 .collect::<Vec<_>>();
-            (s.title, s.text, images)
+            (s.title, s.text, images, s.video)
         })
         .collect();
     let mut current: usize = 0;
 
     loop {
         terminal.draw(|frame| {
-            let (title, text, images) = &mut pages[current];
-            let text = text.trim();
+            let (title, text, images, video) = &mut pages[current];
+            let text = if video.is_some() {
+                format!("{}\n\n▶  Press p to play video", text.trim())
+            } else {
+                text.trim().to_string()
+            };
             // Each big letter is 4 columns wide and 4 rows tall
             let title = wrap(title, (frame.area().width / 4) as usize);
             let title_height = title.len() as u16 * 4;
@@ -148,6 +165,11 @@ fn show(terminal: &mut DefaultTerminal, slides: Vec<Slide>) -> Result<()> {
             match key.code {
                 KeyCode::Right | KeyCode::Char(' ') => current = (current + 1).min(pages.len() - 1),
                 KeyCode::Left => current = current.saturating_sub(1),
+                KeyCode::Char('p') => {
+                    if let Some(video) = &pages[current].3 {
+                        let _ = std::process::Command::new("open").arg(video).spawn();
+                    }
+                }
                 KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
                 _ => {}
             }
