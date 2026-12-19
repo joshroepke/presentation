@@ -6,7 +6,8 @@ use ratatui::layout::{Constraint, Flex, Layout, Margin, Size};
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::DefaultTerminal;
-use ratatui_image::{picker::Picker, Resize, StatefulImage};
+use ratatui_image::{picker::Picker, protocol::StatefulProtocol, Resize, StatefulImage};
+use std::process::{Command, ExitStatus};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -15,9 +16,16 @@ use tui_big_text::{BigText, PixelSize};
 
 #[derive(Default)]
 struct Slide {
-    title: String, // text from "#" headings
+    title: String,
     text: String,
     images: Vec<DynamicImage>,
+    video: Option<PathBuf>,
+}
+
+struct Page {
+    title: String,
+    text: String,
+    images: Vec<StatefulProtocol>,
     video: Option<PathBuf>,
 }
 
@@ -42,10 +50,9 @@ fn load(input: &Path) -> Result<Vec<Slide>> {
             Event::Start(Tag::Image { dest_url, .. }) => {
                 in_image = true;
                 let path = base.join(crate::images::percent_decode(&dest_url));
-                let is_video = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| matches!(e.to_lowercase().as_str(), "mp4"));
+                let is_video = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    matches!(e.to_lowercase().as_str(), "mp4" | "mov" | "webm" | "mkv")
+                });
                 if is_video {
                     anyhow::ensure!(path.exists(), "video not found: {}", path.display());
                     slide.video = Some(path);
@@ -88,34 +95,60 @@ fn wrap(title: &str, max: usize) -> Vec<Line<'static>> {
     lines.into_iter().map(Line::from).collect()
 }
 
+fn build_pages(slides: &[Slide], picker: &Picker) -> Vec<Page> {
+    slides
+        .iter()
+        .map(|s| Page {
+            title: s.title.clone(),
+            text: s.text.clone(),
+            images: s
+                .images
+                .iter()
+                .cloned()
+                .map(|i| picker.new_resize_protocol(i))
+                .collect(),
+            video: s.video.clone(),
+        })
+        .collect()
+}
+
+/// Hand the terminal to mpv until the video ends (or you press q in mpv).
+fn play(video: &Path) -> std::io::Result<ExitStatus> {
+    Command::new("mpv")
+        .args([
+            "--profile=sw-fast",
+            "--vo=kitty",
+            "--vo-kitty-use-shm=yes",
+            "--zimg-threads=2",
+            "--really-quiet",
+        ])
+        .arg(video)
+        .status()
+}
+
 fn show(terminal: &mut DefaultTerminal, slides: Vec<Slide>) -> Result<()> {
     let picker = Picker::from_query_stdio()?;
-    let mut pages: Vec<_> = slides
-        .into_iter()
-        .map(|s| {
-            let images = s
-                .images
-                .into_iter()
-                .map(|i| picker.new_resize_protocol(i))
-                .collect::<Vec<_>>();
-            (s.title, s.text, images, s.video)
-        })
-        .collect();
+    let mut pages = build_pages(&slides, &picker);
     let mut current: usize = 0;
+    let mut note = String::new();
 
     loop {
         terminal.draw(|frame| {
-            let (title, text, images, video) = &mut pages[current];
-            let text = if video.is_some() {
-                format!("{}\n\n▶  Press p to play video", text.trim())
-            } else {
-                text.trim().to_string()
-            };
+            let page = &mut pages[current];
+
+            let mut text = page.text.trim().to_string();
+            if page.video.is_some() {
+                text.push_str("\n\n▶  Press p to play video");
+            }
+            if !note.is_empty() {
+                text.push_str(&format!("\n\n{note}"));
+            }
+
             // Each big letter is 4 columns wide and 4 rows tall
-            let title = wrap(title, (frame.area().width / 4) as usize);
+            let title = wrap(&page.title, (frame.area().width / 4) as usize);
             let title_height = title.len() as u16 * 4;
-            let text_height = text.lines().count() as u16;
-            let rest = if images.is_empty() {
+            let text_height = text.trim().lines().count() as u16;
+            let rest = if page.images.is_empty() {
                 Constraint::Length(0)
             } else {
                 Constraint::Fill(1)
@@ -140,11 +173,11 @@ fn show(terminal: &mut DefaultTerminal, slides: Vec<Slide>) -> Result<()> {
                 middle,
             );
 
-            if !images.is_empty() {
+            if !page.images.is_empty() {
                 let columns =
-                    Layout::horizontal(vec![Constraint::Fill(1); images.len()]).split(bottom);
+                    Layout::horizontal(vec![Constraint::Fill(1); page.images.len()]).split(bottom);
 
-                for (image, column) in images.iter_mut().zip(columns.iter()) {
+                for (image, column) in page.images.iter_mut().zip(columns.iter()) {
                     let area = column.inner(Margin::new(2, 1));
                     let size =
                         image.size_for(Resize::Scale(None), Size::new(area.width, area.height));
@@ -162,12 +195,22 @@ fn show(terminal: &mut DefaultTerminal, slides: Vec<Slide>) -> Result<()> {
         })?;
 
         if let Some(key) = event::read()?.as_key_press_event() {
+            note.clear();
             match key.code {
                 KeyCode::Right | KeyCode::Char(' ') => current = (current + 1).min(pages.len() - 1),
                 KeyCode::Left => current = current.saturating_sub(1),
                 KeyCode::Char('p') => {
-                    if let Some(video) = &pages[current].3 {
-                        let _ = std::process::Command::new("open").arg(video).spawn();
+                    if let Some(video) = pages[current].video.clone() {
+                        ratatui::restore(); // give the terminal back to normal mode
+                        let result = play(&video);
+                        *terminal = ratatui::init(); // take it back
+
+                        // mpv may have cleared our images, so send them again
+                        pages = build_pages(&slides, &picker);
+
+                        if let Err(e) = result {
+                            note = format!("Could not run mpv ({e}). Install it: brew install mpv");
+                        }
                     }
                 }
                 KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
