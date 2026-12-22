@@ -1,3 +1,4 @@
+use crate::remote::{self, Action};
 use anyhow::{Context, Result};
 use image::DynamicImage;
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
@@ -8,6 +9,8 @@ use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::DefaultTerminal;
 use ratatui_image::{picker::Picker, protocol::StatefulProtocol, Resize, StatefulImage};
 use std::process::{Command, ExitStatus};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -126,11 +129,16 @@ fn play(video: &Path) -> std::io::Result<ExitStatus> {
         .status()
 }
 
-fn show(terminal: &mut DefaultTerminal, slides: Vec<Slide>) -> Result<()> {
+fn show(
+    terminal: &mut DefaultTerminal,
+    slides: Vec<Slide>,
+    rx: Receiver<Action>,
+    url: &str,
+) -> Result<()> {
     let picker = Picker::from_query_stdio()?;
     let mut pages = build_pages(&slides, &picker);
     let mut current: usize = 0;
-    let mut note = String::new();
+    let mut note = format!("Phone remote: {url}");
 
     loop {
         terminal.draw(|frame| {
