@@ -201,29 +201,40 @@ fn show(
                 }
             }
         })?;
+        let action = loop {
+            if event::poll(Duration::from_millis(50))? {
+                let key = event::read()?.as_key_event();
+                break key.and_then(|key| match key.code {
+                    KeyCode::Right | KeyCode::Char(' ') => Some(Action::Next),
+                    KeyCode::Left => Some(Action::Prev),
+                    KeyCode::Char('p') => Some(Action::Play),
+                    KeyCode::Char('q') | KeyCode::Esc => Some(Action::Quit),
+                    _ => None,
+                });
+            }
+            if let Ok(action) = rx.try_recv() {
+                break Some(action);
+            }
+        };
 
-        if let Some(key) = event::read()?.as_key_press_event() {
-            note.clear();
-            match key.code {
-                KeyCode::Right | KeyCode::Char(' ') => current = (current + 1).min(pages.len() - 1),
-                KeyCode::Left => current = current.saturating_sub(1),
-                KeyCode::Char('p') => {
-                    if let Some(video) = pages[current].video.clone() {
-                        ratatui::restore(); // give the terminal back to normal mode
-                        let result = play(&video);
-                        *terminal = ratatui::init(); // take it back
-
-                        // mpv may have cleared our images, so send them again
-                        pages = build_pages(&slides, &picker);
-
-                        if let Err(e) = result {
-                            note = format!("Could not run mpv ({e}). Install it: brew install mpv");
-                        }
+        note.clear();
+        match action {
+            Some(Action::Next) => current = (current + 1).min(pages.len() - 1),
+            Some(Action::Prev) => current = current.saturating_sub(1),
+            Some(Action::Play) => {
+                if let Some(video) = pages[current].video.clone() {
+                    ratatui::restore();
+                    let result = play(&video);
+                    *terminal = ratatui::init();
+                    pages = build_pages(&slides, &picker);
+                    while rx.try_recv().is_ok() {} //drop taps made during playback.
+                    if let Err(e) = result {
+                        note = format!("Could not run mpv ({e}). Install is: brew install mpv");
                     }
                 }
-                KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-                _ => {}
             }
+            Some(Action::Quit) => return Ok(()),
+            None => {}
         }
     }
 }
