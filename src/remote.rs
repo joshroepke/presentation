@@ -10,7 +10,7 @@ pub enum Action {
     Quit,
 }
 
-const PORT: u16 = 8080
+const PORT: u16 = 8080;
 
 const PAGE: &str = r##"<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -41,7 +41,7 @@ pub fn local_ip() -> String {
             s.local_addr()
         })
         .map(|a| a.ip().to_string())
-            .unwrap_or_else(|_| "localhost".into())
+        .unwrap_or_else(|_| "localhost".into())
 }
 
 pub fn url(token: &str) -> String {
@@ -73,6 +73,8 @@ pub fn serve(token: String, tx: Sender<Action>) -> Result<()> {
             } else if is_page {
                 let header =
                     Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
+                Response::from_string(PAGE).with_header(header)
+            } else {
                 Response::from_string("not found").with_status_code(404)
             };
             let _ = request.respond(response);

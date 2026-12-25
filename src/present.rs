@@ -230,8 +230,19 @@ fn show(
 
 pub fn run(input: &Path) -> Result<()> {
     let slides = load(input)?;
+
+    let token = format!(
+        "{:x}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    );
+    let (tx, rx) = mpsc::channel();
+    remote::serve(token.clone(), tx)?;
+    let url = remote::url(&token);
+
     let mut terminal = ratatui::init();
-    let result = show(&mut terminal, slides);
+    let result = show(&mut terminal, slides, rx, &url);
     ratatui::restore();
     result
 }
