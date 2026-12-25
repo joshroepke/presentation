@@ -4,6 +4,7 @@ use image::DynamicImage;
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use ratatui::crossterm::event::{self, KeyCode};
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Size};
+use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::DefaultTerminal;
@@ -138,12 +139,15 @@ fn show(
     let picker = Picker::from_query_stdio()?;
     let mut pages = build_pages(&slides, &picker);
     let mut current: usize = 0;
-    let mut note = format!("Phone remote: {url}");
+    // let mut note = format!("Phone remote: {url}");
+    let mut note = String::new();
 
     loop {
         terminal.draw(|frame| {
             let page = &mut pages[current];
 
+            let [body, footer] =
+                Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
             let mut text = page.text.trim().to_string();
             if page.video.is_some() {
                 text.push_str("\n\n▶  Press p to play video");
@@ -153,7 +157,7 @@ fn show(
             }
 
             // Each big letter is 4 columns wide and 4 rows tall
-            let title = wrap(&page.title, (frame.area().width / 4) as usize);
+            let title = wrap(&page.title, (body.width / 4 / 4) as usize);
             let title_height = title.len() as u16 * 4;
             let text_height = text.trim().lines().count() as u16;
             let rest = if page.images.is_empty() {
@@ -168,7 +172,7 @@ fn show(
             ])
             .flex(Flex::Center)
             .spacing(1)
-            .areas(frame.area());
+            .areas(body);
 
             let big = BigText::builder()
                 .pixel_size(PixelSize::Quadrant)
@@ -179,6 +183,13 @@ fn show(
             frame.render_widget(
                 Paragraph::new(text).centered().wrap(Wrap { trim: true }),
                 middle,
+            );
+
+            frame.render_widget(
+                Paragraph::new(format!("Phone remote: {url}"))
+                    .centered()
+                    .style(Style::new().fg(Color::DarkGray)),
+                footer,
             );
 
             if !page.images.is_empty() {
@@ -218,6 +229,9 @@ fn show(
         };
 
         note.clear();
+        if action.is_some() {
+            note.clear();
+        }
         match action {
             Some(Action::Next) => current = (current + 1).min(pages.len() - 1),
             Some(Action::Prev) => current = current.saturating_sub(1),
