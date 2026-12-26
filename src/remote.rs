@@ -45,7 +45,8 @@ pub fn local_ip() -> String {
 }
 
 pub fn url(token: &str) -> String {
-    format!("http://{}:{PORT}/{token}", local_ip())
+    let host = std::env::var("REMOTE_HOST").unwrap_or_else(|_| local_ip());
+    format!("http://{host}:{PORT}/{token}")
 }
 
 pub fn serve(token: String, tx: Sender<Action>) -> Result<()> {

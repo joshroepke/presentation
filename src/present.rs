@@ -256,12 +256,15 @@ fn show(
 pub fn run(input: &Path) -> Result<()> {
     let slides = load(input)?;
 
-    let token = format!(
-        "{:x}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos()
-    );
+    let token = std::env::var("REMOTE_TOKEN").unwrap_or_else(|_| {
+        format!(
+            "{:x}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        )
+    });
     let (tx, rx) = mpsc::channel();
     remote::serve(token.clone(), tx)?;
     let url = remote::url(&token);
